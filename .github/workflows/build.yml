@@ -2,13 +2,14 @@ name: Build payloads.json
 
 on:
   schedule:
-    - cron: "20 * * * *" # 20 min after the hub refreshes data.json
+    - cron: "20 * * * *" # hourly; skipped if a build just ran (the hub triggers one when data.json changes)
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  deployments: read
   pages: write
   id-token: write
 
@@ -17,7 +18,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Scheduled runs skip when the site was deployed in the last 50 minutes.
+  recent:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - id: check
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Skipped runs also end as "success", so look at the last Pages deployment instead.
+          last=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=github-pages&per_page=1" -q '.[0].created_at')
+          age=$(( $(date +%s) - $(date -d "${last:-1970-01-01T00:00:00Z}" +%s) ))
+          echo "last deploy: ${last:-never} (${age}s ago)"
+          [ "$age" -lt 3000 ] && echo "skip=true" >> "$GITHUB_OUTPUT" || true
+
   build:
+    needs: recent
+    if: needs.recent.outputs.skip != 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
